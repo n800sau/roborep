@@ -24,7 +24,11 @@ rib_height       = 4.5;   // Stiffening rib height on front face (mm)
 rib_width        = 10.5;  // Stiffening rib width (mm)
 ear_radius       = 16.0;  // Outer radius around each of the 2 top holes (mm)
 joint_x          = 62.0;  // X position of left/right splice joints (ear tips stay inside r=88 of the 180mm bed)
-joint_gap        = 1.0;   // Gap between wing tab and hub ear at the joint plane (mm)
+joint_gap        = 1.0;   // Gap between wing teeth and hub ear at the joint plane (mm)
+tooth_len        = 14.0;  // Finger engagement length in X (mm)
+tooth_w          = 8.0;   // Finger width along Y (mm)
+tooth_gap        = 10.0;  // Clear gap between adjacent hub teeth (mm)
+tooth_h          = 9.0;   // Finger height in Z - taller than plate for bolt edge distance
 joint_bolt_d     = 4.5;   // M4 through-bolt holes for joining wings to center hub
 m4_insert_od     = 6;   // M4 heat-set insert outer diameter (mm) - match your insert spec
 m4_insert_len    = 5.0;   // M4 insert length (mm), pressed into back face
@@ -57,40 +61,38 @@ cylinder(h = m4_insert_len + 0.1, d = m4_insert_od);
 
 module wing_piece(side = -1) {
 // side = -1 for left wing (-150mm hole), +1 for right wing (+150mm hole)
-// Butt joint at x = side*joint_x: the tab stops at the joint plane and the
-// raised top pad laps over the hub ear; M4 screws clamp through the pad.
+// Comb joint at x = side*joint_x: meshing teeth (tooth_gap apart) clamped by
+// M4 bolts running along Y through the whole tooth row - prints without supports.
 hx = side * (top_hole_spacing / 2);
 hy = top_hole_y;
 jx = side * joint_x;
-jy_top = 34.0;
-jy_bot = -18.0;
-tab_x = jx + side * 16;
-pad_t = 4.0;
+strut_up = [jx + side * 20, 36];
+strut_lo = [jx + side * 28, -38];
 
 difference() {
     union() {
         // Outer mounting ear at +/-150mm
         translate([hx, hy, 0]) cylinder(h = plate_thick, d = ear_radius * 2);
 
-        // Struts from outer ear to the splice tab (end clear of the joint plane)
-        arm_plate([hx, hy], [tab_x, 30], ear_radius * 1.85, 24, plate_thick);
-        arm_plate([hx, hy], [tab_x, -14], ear_radius * 1.85, 24, plate_thick);
+        // Struts from outer ear to the splice base
+        arm_plate([hx, hy], strut_up, ear_radius * 1.85, 24, plate_thick);
+        arm_plate([hx, hy], strut_lo, ear_radius * 1.85, 24, plate_thick);
 
-        // Splice tab: inner face joint_gap away from the hub ear at the joint plane
-        translate([jx + side * (joint_gap + 14), 7, 0])
+        // Splice teeth meshing with the hub teeth (centred in the 10mm gaps)
+        for (cy = [-15, 3])
+            translate([jx + side * (joint_gap + tooth_len / 2), cy, 0])
+                linear_extrude(height = tooth_h)
+                    square([tooth_len, tooth_w], center = true);
+
+        // Splice base outboard of the teeth
+        translate([jx + side * (joint_gap + tooth_len + 11), 2, 0])
             linear_extrude(height = plate_thick)
-                square([28, 78], center = true);
+                square([22, 92], center = true);
 
-        // Top splice pad laps over the hub ear (z = plate_thick .. plate_thick+pad_t)
-        translate([jx + side * 2, 8, plate_thick])
-            linear_extrude(height = pad_t)
-                square([32, 72], center = true);
-
-        // Stiffening ribs on front face (kept clear of the joint plane)
+        // Stiffening ribs on front face
         translate([0, 0, plate_thick - 0.01]) {
-            rib_bar([hx, hy], [tab_x, 30], rib_width, rib_height);
-            rib_bar([hx, hy], [tab_x, -14], rib_width, rib_height);
-            rib_bar([jx + side * 12, 30], [jx + side * 12, -14], rib_width, rib_height);
+            rib_bar([hx, hy], strut_up, rib_width, rib_height);
+            rib_bar([hx, hy], strut_lo, rib_width, rib_height);
         }
     }
 
@@ -101,25 +103,29 @@ difference() {
             cylinder(h = rib_height + 0.5, d = sony_washer_d);
     }
 
-    // M4 bolt clearance holes through the top splice pad
-    for (jy = [jy_top, jy_bot]) {
-        translate([jx - side * 7, jy, plate_thick - 0.1])
-            cylinder(h = pad_t + 0.2, d = joint_bolt_d);
-    }
+    // M4 bolt holes along Y through the meshing teeth (two rows)
+    for (bx = [66, 73])
+        translate([side * bx, -4, tooth_h / 2])
+            rotate([90, 0, 0])
+                cylinder(h = 56, d = joint_bolt_d, center = true);
 }
 }
 
-// Right-side splice ear; butt face at x = joint_x, mirrored for the left side
-module hub_ear_right() {
+// Right-side joint: base ear + meshing teeth; mirrored for the left side
+module hub_joint_right() {
+// Base ear: butt face at x = joint_x
 linear_extrude(height = plate_thick)
 translate([53, 7.5]) square([18, 75], center = true);
+
+// Meshing teeth (tooth_gap clear between them), taller than the plate
+for (cy = [-24, -6, 12])
+    translate([joint_x + tooth_len / 2, cy, 0])
+        linear_extrude(height = tooth_h)
+            square([tooth_len, tooth_w], center = true);
 }
 
 module center_hub_piece() {
 hub_size = 118.0;
-jx = joint_x;
-jy_top = 34.0;
-jy_bot = -18.0;
 
 difference() {
     union() {
@@ -129,9 +135,9 @@ difference() {
                 offset(delta = -10)
                     square([hub_size, hub_size], center = true);
 
-        // Left & right splice ears ending flush at the joint plane x = +/-joint_x
-        hub_ear_right();
-        mirror([1, 0, 0]) hub_ear_right();
+        // Left & right joint ears + meshing teeth
+        hub_joint_right();
+        mirror([1, 0, 0]) hub_joint_right();
 
         // VESA 100x100 perimeter stiffening ribs
         translate([0, 0, plate_thick - 0.01]) {
@@ -144,11 +150,6 @@ difference() {
         }
     }
 
-    // Clear hub ribs under the wing splice pads (x +/-[46..64], y -32..47)
-    for (side = [-1, 1])
-        translate([side * (joint_x - 7) - 9, -32, plate_thick - 0.05])
-            cube([18, 79, rib_height + 0.25]);
-
     // VESA 75x75mm M4 holes with back-side heat-set insert pockets
     for (x = [-37.5, 37.5], y = [-37.5, 37.5])
         m4_insert_hole(x, y, plate_thick + rib_height);
@@ -157,10 +158,11 @@ difference() {
     for (x = [-50, 50], y = [-50, 50])
         m4_insert_hole(x, y, plate_thick + rib_height);
 
-    // M4 splice holes + heat-set insert pockets joining left & right wings
-    for (side = [-1, 1], jy = [jy_top, jy_bot]) {
-        m4_insert_hole(side * (joint_x - 7), jy, plate_thick + rib_height);
-    }
+    // M4 bolt holes along Y through the meshing teeth (two rows)
+    for (side = [-1, 1], bx = [66, 73])
+        translate([side * bx, -4, tooth_h / 2])
+            rotate([90, 0, 0])
+                cylinder(h = 56, d = joint_bolt_d, center = true);
 }
 }
 
