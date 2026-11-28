@@ -3,12 +3,13 @@
 // Modular 3-Piece Design for 180mm (18cm) Diameter Circular Build Plate
 // =====================================================================
 
-// --- 1. SELECT PART TO RENDER / EXPORT ---
-// Options: "center_hub", "left_wing", "right_wing", "all_preview"
-//part_to_render   = "left_wing";
-//part_to_render   = "right_wing";
-//part_to_render   = "center_hub";
-part_to_render   = "all_preview";
+// --- 1. SELECT PARTS TO RENDER / EXPORT ---
+// List any of: "center_hub", "left_wing", "right_wing"
+parts_to_render = [
+	"center_hub",
+	"left_wing",
+	"right_wing"
+];
 
 // --- 2. MOUNTING & BED CONSTRAINTS ---
 bed_diameter     = 180.0; // Circular build plate diameter (mm)
@@ -163,23 +164,16 @@ difference() {
 }
 }
 
-// Optional 180mm build plate outline ghost in preview mode
-if (part_to_render == "all_preview") {
-%cylinder(h = 0.4, r = bed_diameter / 2);
-wing_piece(-1);
-wing_piece(1);
-center_hub_piece();
-} else if (part_to_render == "left_wing") {
-translate([-100, 25, 0]) {
-%cylinder(h = 0.4, r = bed_diameter / 2);
-}
-wing_piece(-1);
-} else if (part_to_render == "right_wing") {
-translate([100, 25, 0]) {
-%cylinder(h = 0.4, r = bed_diameter / 2);
-}
-wing_piece(1);
-} else if (part_to_render == "center_hub") {
-%cylinder(h = 0.4, r = bed_diameter / 2);
-center_hub_piece();
+// Optional 180mm build plate outline ghost
+if (len(parts_to_render) > 0)
+    %cylinder(h = 0.4, r = bed_diameter / 2);
+
+for (part = parts_to_render) {
+    if (part == "left_wing") {
+        wing_piece(-1);
+    } else if (part == "right_wing") {
+        wing_piece(1);
+    } else if (part == "center_hub") {
+        center_hub_piece();
+    }
 }
