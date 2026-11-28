@@ -1,0 +1,84 @@
+#!/bin/bash
+
+# read configuration
+. ./env
+
+if [ -z "$SRCEXTLIST" ]
+then
+	SRCEXTLIST='mp4 mkv mov avi'
+fi
+
+extlist=$(sed -E 's/ +/\\|/g' <<<"$SRCEXTLIST")
+
+cd in && flist=`find . -type f -iregex '.*\.\('${extlist}'\)$' -follow | sort` && cd -
+
+IFS=$'\x0A'
+
+for fn in $flist
+do
+
+filename=$(basename -- "$fn")
+extension="${fn##*.}"
+filename="${filename%.*}"
+odname="out/`dirname "$fn"`"
+ofn="${odname}/${filename}${SUFFIX}.mp4"
+fn="in/$fn"
+
+echo "PROCESSING $fn ..."
+
+mkdir -p "$odname"
+
+# make file if it does not exist
+if [ ! -e "$ofn" ]; then
+
+	aVF=()
+
+	# test bitrate
+	IFS=- read -r maxbt bt vw vh <<< `mediainfo --Output='Video;%BitRate_Maximum%-%BitRate%-%Width%-%Height%' "$fn"`
+	if [ -z "${bt}" ]
+	then
+		bt="${maxbt}"
+	fi
+	if [ -z "${bt}" ]
+	then
+		echo Can not find bitrate of "$fn"
+	else
+		if [ `expr ${bt} / 1000` -gt ${BITRATE} ]
+		then
+			echo "bitrate `expr $bt / 1000` is bigger than $BITRATE, processing..."
+			if [ -z "${YRES}" ]
+			then
+				yres="-2"
+			else
+				yres=${YRES}
+			fi
+			if [ -n "${CROP}" ]
+			then
+				aVF+=("crop=${CROP}")
+			fi
+			if [ -n "${ASPECT}" ]
+			then
+				aVF+=("setdar=${ASPECT}")
+			fi
+			VF=$(IFS=, ; echo "${aVF[*]}")
+			if [ -n "${VF}" ]
+			then
+				VF="-vf ${VF}"
+			fi
+			cmd="ffmpeg -y -i \"$fn\" -b:a 56k -ar 44100 -b:v ${BITRATE}k $VF -f mp4 \"$ofn\""
+		else
+			echo "bitrate `expr $bt / 1000` is smaller than $BITRATE, symlinking"
+			odn=`dirname "$ofn"`
+			rfn=`realpath -m --relative-to="${odn}" .`
+			cmd="ln -s \"${rfn}/$fn\" \"$ofn\""
+		fi
+		echo Running $cmd
+		eval $cmd
+	fi
+else
+	echo exists, skipping
+fi
+
+done
+
+echo Finished
