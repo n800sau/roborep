@@ -5,7 +5,10 @@
 
 // --- 1. SELECT PART TO RENDER / EXPORT ---
 // Options: "center_hub", "left_wing", "right_wing", "all_preview"
-part_to_render   = "left_wing";
+//part_to_render   = "left_wing";
+//part_to_render   = "right_wing";
+//part_to_render   = "center_hub";
+part_to_render   = "all_preview";
 
 // --- 2. MOUNTING & BED CONSTRAINTS ---
 bed_diameter     = 180.0; // Circular build plate diameter (mm)
@@ -20,6 +23,7 @@ rib_height       = 4.5;   // Stiffening rib height on front face (mm)
 rib_width        = 10.5;  // Stiffening rib width (mm)
 ear_radius       = 16.0;  // Outer radius around each of the 2 top holes (mm)
 joint_x          = 62.0;  // X position of left/right splice joints (ear tips stay inside r=88 of the 180mm bed)
+joint_gap        = 1.0;   // Gap between wing tab and hub ear at the joint plane (mm)
 joint_bolt_d     = 4.5;   // M4 through-bolt holes for joining wings to center hub
 m4_insert_od     = 6;   // M4 heat-set insert outer diameter (mm) - match your insert spec
 m4_insert_len    = 5.0;   // M4 insert length (mm), pressed into back face
@@ -71,8 +75,8 @@ difference() {
         arm_plate([hx, hy], [tab_x, 30], ear_radius * 1.85, 24, plate_thick);
         arm_plate([hx, hy], [tab_x, -14], ear_radius * 1.85, 24, plate_thick);
 
-        // Splice tab: butt face exactly on the joint plane (x = +/-joint_x)
-        translate([jx + side * 14, 7, 0])
+        // Splice tab: inner face joint_gap away from the hub ear at the joint plane
+        translate([jx + side * (joint_gap + 14), 7, 0])
             linear_extrude(height = plate_thick)
                 square([28, 78], center = true);
 
