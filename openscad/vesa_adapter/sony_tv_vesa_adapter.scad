@@ -64,21 +64,21 @@ cylinder(h = m4_insert_len + 0.1, d = m4_insert_od);
 module wing_piece(side = -1) {
 // side = -1 for left wing (-150mm hole), +1 for right wing (+150mm hole)
 // Comb joint at x = side*joint_x: meshing teeth (tooth_gap apart) clamped by
-// M4 bolts running along Y through the whole tooth row - prints without supports.
+// M3 bolts along Y - prints without supports. Single arm + big centre hole
+// (computer is only ~250g, struts removed to save print time).
 hx = side * (top_hole_spacing / 2);
 hy = top_hole_y;
 jx = side * joint_x;
-strut_up = [jx + side * 20, 36];
-strut_lo = [jx + side * 28, -38];
+arm_end = [jx + side * 33, 10];
+arm_mid = [(hx + arm_end[0]) / 2, (hy + arm_end[1]) / 2];
 
 difference() {
     union() {
         // Outer mounting ear at +/-150mm
         translate([hx, hy, 0]) cylinder(h = plate_thick, d = ear_radius * 2);
 
-        // Struts from outer ear to the splice base
-        arm_plate([hx, hy], strut_up, ear_radius * 1.85, 24, plate_thick);
-        arm_plate([hx, hy], strut_lo, ear_radius * 1.85, 24, plate_thick);
+        // Single arm from ear to the splice base
+        arm_plate([hx, hy], arm_end, 44, 34, plate_thick);
 
         // Splice teeth meshing with the hub teeth (centred in the gaps)
         for (cy = [-12, 0])
@@ -90,12 +90,6 @@ difference() {
         translate([jx + side * (joint_gap + tooth_len + 11), 2, 0])
             linear_extrude(height = plate_thick)
                 square([22, 92], center = true);
-
-        // Stiffening ribs on front face
-        translate([0, 0, plate_thick - 0.01]) {
-            rib_bar([hx, hy], strut_up, rib_width, rib_height);
-            rib_bar([hx, hy], strut_lo, rib_width, rib_height);
-        }
     }
 
     // Sony bracket mounting hole + washer spotface at +/-150mm
@@ -105,12 +99,16 @@ difference() {
             cylinder(h = rib_height + 0.5, d = sony_washer_d);
     }
 
+    // Big lightening hole in the centre of the arm
+    translate([arm_mid[0], arm_mid[1], -0.1])
+        cylinder(h = plate_thick + 0.2, d = 30);
+
     // M3 insert pockets in the teeth - W1 opens -Y, W2 opens +Y so each short
     // M3 bolt (from opposite row ends) passes a hub tooth then threads an insert
-    translate([side * 70, -16.1, tooth_h / 2])
+    translate([side * 70, -17.7, tooth_h / 2])
         rotate([-90, 0, 0])
             cylinder(h = m3_insert_len + 0.2, d = m3_insert_od);
-    translate([side * 70, 4.1, tooth_h / 2])
+    translate([side * 70, 5.7, tooth_h / 2])
         rotate([90, 0, 0])
             cylinder(h = m3_insert_len + 0.2, d = m3_insert_od);
 }
