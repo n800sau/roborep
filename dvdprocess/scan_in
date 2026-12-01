@@ -1,0 +1,63 @@
+#!/bin/bash
+
+# Scan video files under in/ recursively and write aligned columns,
+# one row per file: path, then v:<w>x<h>-<kbps>, a:<kbps>/<lang>, s:<lang>.
+# Bitrates are in kbps. Output file: ${1:-video_streams.txt}
+
+# read configuration
+[ -f ./env ] && . ./env
+
+OUT="${1:-video_streams.txt}"
+
+if [ -z "$SRCEXTLIST" ]
+then
+	SRCEXTLIST='mp4 mkv mov avi'
+fi
+
+read -ra exts <<< "$SRCEXTLIST"
+findargs=()
+for ext in "${exts[@]}"
+do
+	findargs+=(-o -iname "*.${ext}")
+done
+findargs=("${findargs[@]:1}")
+
+while IFS= read -r fn
+do
+	[ -z "$fn" ] && continue
+	ffprobe -v error -show_entries \
+		'stream=codec_type,width,height,bit_rate:stream_tags=language' \
+		-of json "$fn" </dev/null 2>/dev/null | \
+	python3 -c '
+import json, sys
+
+fn = sys.argv[1]
+try:
+	streams = json.load(sys.stdin).get("streams", [])
+except Exception:
+	streams = []
+
+videos, audios, subs = [], [], []
+for s in streams:
+	ct = s.get("codec_type")
+	br = s.get("bit_rate")
+	kbps = str(round(int(br) / 1000)) if br and str(br).isdigit() else "?"
+	if ct == "video":
+		videos.append("v:%sx%s-%s" % (s.get("width", "?"), s.get("height", "?"), kbps))
+	elif ct == "audio":
+		lang = s.get("tags", {}).get("language")
+		audios.append("a:%s/%s" % (kbps, lang) if lang and lang != "und" else "a:%s" % kbps)
+	elif ct == "subtitle":
+		subs.append("s:%s" % (s.get("tags", {}).get("language") or "und"))
+
+print("\t".join([
+	fn,
+	" ".join(videos) or "-",
+	" ".join(audios) or "-",
+	" ".join(subs) or "-",
+]))
+' "$fn"
+done < <(cd in && find . -follow -type f \( "${findargs[@]}" \) -print | sed 's|^\./|in/|' | sort) | \
+column -t -s "$(printf '\t')" > "$OUT"
+
+echo "wrote $OUT"
