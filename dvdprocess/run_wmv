@@ -8,77 +8,121 @@ then
 	SRCEXTLIST='mp4 mkv mov avi'
 fi
 
-extlist=$(sed -E 's/ +/\\|/g' <<<"$SRCEXTLIST")
-
-cd in && flist=`find . -type f -iregex '.*\.\('${extlist}'\)$' -follow | sort` && cd -
-
-IFS=$'\x0A'
-
-for fn in $flist
+# build find -iname arguments from the extension list
+read -ra exts <<< "$SRCEXTLIST"
+findargs=()
+for ext in "${exts[@]}"
 do
-
-filename=$(basename -- "$fn")
-extension="${fn##*.}"
-filename="${filename%.*}"
-odname="out/`dirname "$fn"`"
-ofn="${odname}/${filename}${SUFFIX}.mp4"
-fn="in/$fn"
-
-echo "PROCESSING $fn ..."
-
-mkdir -p "$odname"
-
-# make file if it does not exist
-if [ ! -e "$ofn" ]; then
-
-	aVF=()
-
-	# test bitrate
-	IFS=- read -r maxbt bt vw vh <<< `mediainfo --Output='Video;%BitRate_Maximum%-%BitRate%-%Width%-%Height%' "$fn"`
-	if [ -z "${bt}" ]
-	then
-		bt="${maxbt}"
-	fi
-	if [ -z "${bt}" ]
-	then
-		echo Can not find bitrate of "$fn"
-	else
-		if [ `expr ${bt} / 1000` -gt ${BITRATE} ]
-		then
-			echo "bitrate `expr $bt / 1000` is bigger than $BITRATE, processing..."
-			if [ -z "${YRES}" ]
-			then
-				yres="-2"
-			else
-				yres=${YRES}
-			fi
-			if [ -n "${CROP}" ]
-			then
-				aVF+=("crop=${CROP}")
-			fi
-			if [ -n "${ASPECT}" ]
-			then
-				aVF+=("setdar=${ASPECT}")
-			fi
-			VF=$(IFS=, ; echo "${aVF[*]}")
-			if [ -n "${VF}" ]
-			then
-				VF="-vf ${VF}"
-			fi
-			cmd="ffmpeg -y -i \"$fn\" -b:a 56k -ar 44100 -b:v ${BITRATE}k $VF -f mp4 \"$ofn\""
-		else
-			echo "bitrate `expr $bt / 1000` is smaller than $BITRATE, symlinking"
-			odn=`dirname "$ofn"`
-			rfn=`realpath -m --relative-to="${odn}" .`
-			cmd="ln -s \"${rfn}/$fn\" \"$ofn\""
-		fi
-		echo Running $cmd
-		eval $cmd
-	fi
-else
-	echo exists, skipping
+	findargs+=(-o -iname "*.${ext}")
+done
+findargs=("${findargs[@]:1}")   # drop leading -o
+if [ ${#findargs[@]} -eq 0 ]
+then
+	echo "SRCEXTLIST is empty, nothing to do"
+	exit 1
 fi
 
-done
+mkdir -p passlog
+
+# files listed in corrupt_files.txt are skipped
+declare -A skip=()
+if [ -f corrupt_files.txt ]
+then
+	while IFS= read -r bad
+	do
+		[ -n "$bad" ] && skip["$bad"]=1
+	done < corrupt_files.txt
+fi
+
+flist=$(cd in && find . -follow -type f \( "${findargs[@]}" \) -print | sed 's|^\./||' | sort -u)
+
+while IFS= read -r fn
+do
+	[ -z "$fn" ] && continue
+
+	filename=$(basename -- "$fn")
+	filename="${filename%.*}"
+	odname="out/$(dirname "$fn")"
+	ofn="${odname}/${filename}${SUFFIX}.mp4"
+	fn="in/$fn"
+
+	if [ -n "${skip[$fn]:-}" ]
+	then
+		echo "corrupt, skipping $fn"
+		continue
+	fi
+
+	echo "PROCESSING $fn ..."
+
+	mkdir -p "$odname"
+
+	# make file if it does not exist
+	if [ ! -e "$ofn" ]; then
+
+		# test bitrate
+		IFS=- read -r maxbt bt vw vh <<< `mediainfo --Output='Video;%BitRate_Maximum%-%BitRate%-%Width%-%Height%' "$fn" </dev/null`
+		if [ -z "${bt}" ]
+		then
+			bt="${maxbt}"
+		fi
+		if ! [[ "${bt}" =~ ^[0-9]+$ ]]
+		then
+			echo "Can not determine bitrate of \"$fn\" (got: '${bt}')"
+		elif [ $((bt / 1000)) -gt ${BITRATE} ]
+		then
+			echo "bitrate $((bt / 1000)) is bigger than $BITRATE, processing..."
+			aVF=()
+			[ -n "${CROP}" ] && aVF+=("crop=${CROP}")
+			[ -n "${ASPECT}" ] && aVF+=("setdar=${ASPECT}")
+
+			# decide whether to scale: forced, or frame exceeds XRES/YRES
+			scale=0
+			if [ -n "${FORCE_SCALING:-}" ] && [ "${FORCE_SCALING}" != "0" ]
+			then
+				scale=1
+			elif { [ -n "${XRES}" ] && [[ "${vw}" =~ ^[0-9]+$ ]] && [ "${vw}" -gt "${XRES}" ]; } ||
+			     { [ -n "${YRES}" ] && [[ "${vh}" =~ ^[0-9]+$ ]] && [ "${vh}" -gt "${YRES}" ]; }
+			then
+				scale=1
+			fi
+			if [ "${scale}" = "1" ] && { [ -n "${XRES}" ] || [ -n "${YRES}" ]; }
+			then
+				if [ -n "${XRES}" ] && [ -n "${YRES}" ]
+				then
+					aVF+=("scale=${XRES}:${YRES}:force_original_aspect_ratio=decrease")
+				elif [ -n "${XRES}" ]
+				then
+					aVF+=("scale=${XRES}:-2")
+				else
+					aVF+=("scale=-2:${YRES}")
+				fi
+			fi
+			VF=$(IFS=, ; echo "${aVF[*]}")
+
+			# two-pass VBR encode: pass 1 gathers stats, pass 2 encodes
+			passlog="passlog/run_wmv_$(echo "$fn" | md5sum | cut -c1-8)_$$"
+			vopts=(-b:v "${BITRATE}k" -maxrate "$((BITRATE * 3 / 2))k" -bufsize "$((BITRATE * 3))k")
+			[ -n "${VF}" ] && vopts+=(-vf "$VF")
+
+			cmd1=(ffmpeg -y -i "$fn" "${vopts[@]}" -pass 1 -passlogfile "$passlog" -an -f mp4 /dev/null)
+			echo "Running pass 1: ${cmd1[*]}"
+			"${cmd1[@]}" </dev/null || { echo "pass 1 failed for $fn"; rm -f "${passlog}"*; continue; }
+
+			cmd2=(ffmpeg -y -i "$fn" "${vopts[@]}" -pass 2 -passlogfile "$passlog" -b:a 56k -ar 44100 -f mp4 "$ofn")
+			echo "Running pass 2: ${cmd2[*]}"
+			"${cmd2[@]}" </dev/null
+			rc=$?
+			rm -f "${passlog}"*
+			[ $rc -ne 0 ] && echo "pass 2 failed for $fn (rc=$rc)"
+		else
+			echo "bitrate $((bt / 1000)) is smaller than $BITRATE, symlinking"
+			rfn=$(realpath -m --relative-to="$(dirname "$ofn")" .)
+			ln -s "${rfn}/$fn" "$ofn"
+		fi
+	else
+		echo exists, skipping
+	fi
+
+done <<< "$flist"
 
 echo Finished
