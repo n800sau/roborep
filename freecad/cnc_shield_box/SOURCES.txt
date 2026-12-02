@@ -1,3 +1,0 @@
-Sources for Arduino Uno + CNC Shield Enclosure
-
-Fan Grill for Ultimaker (https://www.thingiverse.com/thing:25094)
