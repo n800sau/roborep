@@ -1,0 +1,59 @@
+#!/bin/bash
+
+# List corrupted/unreadable video files under in/.
+# Pass 1: ffprobe must be able to read the container/streams.
+# Pass 2: ffmpeg must decode the file without errors (10s timeout per file;
+#         files exceeding the timeout are counted as "unverified", not corrupt).
+# Output: ${1:-corrupt_files.txt}
+
+# read configuration
+[ -f ./env ] && . ./env
+
+OUT="${1:-corrupt_files.txt}"
+DECODE_TIMEOUT=10
+
+if [ -z "$SRCEXTLIST" ]
+then
+	SRCEXTLIST='mp4 mkv mov avi'
+fi
+
+read -ra exts <<< "$SRCEXTLIST"
+findargs=()
+for ext in "${exts[@]}"
+do
+	findargs+=(-o -iname "*.${ext}")
+done
+findargs=("${findargs[@]:1}")
+
+: > "$OUT"
+probe_bad=0
+decode_bad=0
+unverified=0
+ok=0
+
+while IFS= read -r fn
+do
+	[ -z "$fn" ] && continue
+	if ! ffprobe -v error -show_entries format=format_name -of default=nw=1:nk=1 "$fn" </dev/null 2>/dev/null | grep -q .
+	then
+		echo "$fn" >> "$OUT"
+		probe_bad=$((probe_bad + 1))
+		continue
+	fi
+
+	tmperr=$(mktemp)
+	timeout "$DECODE_TIMEOUT" ffmpeg -v error -xerror -i "$fn" -f null - </dev/null 2>"$tmperr"
+	rc=$?
+	if [ $rc -eq 124 ]; then
+		unverified=$((unverified + 1))
+	elif [ $rc -ne 0 ]; then
+		echo "$fn" >> "$OUT"
+		decode_bad=$((decode_bad + 1))
+		echo "  decode error: $(head -1 "$tmperr")" >&2
+	else
+		ok=$((ok + 1))
+	fi
+	rm -f "$tmperr"
+done < <(cd in && find . -follow -type f \( "${findargs[@]}" \) -print | sed 's|^\./|in/|' | sort)
+
+echo "probe failures: $probe_bad, decode failures: $decode_bad, unverified (>${DECODE_TIMEOUT}s): $unverified, ok: $ok -> $OUT"
