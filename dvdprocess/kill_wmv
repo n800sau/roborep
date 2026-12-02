@@ -1,0 +1,19 @@
+#!/bin/bash
+
+# Stop run_wmv processes belonging to THIS directory only.
+# Matches processes whose cwd is the script's directory and whose
+# cmdline references run_wmv (the script itself, or ffmpeg children
+# via their -passlogfile passlog/run_wmv_... argument).
+
+dir=$(cd "$(dirname "$0")" && pwd -P)
+
+for p in /proc/[0-9]*; do
+	pid=${p#/proc/}
+	[ "$(readlink "$p/cwd" 2>/dev/null)" = "$dir" ] || continue
+	cmd=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)
+	case "$cmd" in
+		*run_wmv*) kill "$pid" 2>/dev/null ;;
+	esac
+done
+
+echo "done"
