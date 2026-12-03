@@ -3,6 +3,19 @@
 # read configuration
 . ./env
 
+# refuse to run if another instance is already running in this directory
+self_dir=$(cd "$(dirname "$0")" && pwd -P)
+self_pid=$$
+for p in /proc/[0-9]*; do
+	pid=${p#/proc/}
+	[ "$pid" = "$self_pid" ] && continue
+	[ "$(readlink "$p/cwd" 2>/dev/null)" = "$self_dir" ] || continue
+	cmd=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)
+	case "$cmd" in
+		*run_wmv*) echo "run_wmv is already running (pid $pid)"; exit 1 ;;
+	esac
+done
+
 if [ -z "$SRCEXTLIST" ]
 then
 	SRCEXTLIST='mp4 mkv mov avi'
