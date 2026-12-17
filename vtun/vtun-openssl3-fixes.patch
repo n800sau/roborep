@@ -1,0 +1,312 @@
+diff --git a/Makefile.in b/Makefile.in
+index a205a0a..18a747d 100644
+--- a/Makefile.in
++++ b/Makefile.in
+@@ -38,6 +38,7 @@ BIN_DIR  = @bindir@
+ MAN_DIR  = @mandir@
+ ETC_DIR  = @sysconfdir@
+ VAR_DIR  = @localstatedir@
++SYSTEMD_DIR = /etc/systemd/system
+ 
+ PID_FILE = ${VAR_DIR}/run/vtund.pid
+ CFG_FILE = ${ETC_DIR}/vtund.conf
+@@ -93,7 +94,17 @@ install_config:
+ 	  $(INSTALL) -m 600 $(INSTALL_OWNER) vtund.conf $(DESTDIR)$(ETC_DIR); \
+ 	fi
+ 
+-install: vtund install_config install_man
++install_systemd:
++	$(INSTALL) -d -m 755 $(INSTALL_OWNER) $(DESTDIR)$(SBIN_DIR)
++	$(INSTALL) -m 755 $(INSTALL_OWNER) scripts/vtund-init $(DESTDIR)$(SBIN_DIR)/vtund-init
++	$(INSTALL) -d -m 755 $(INSTALL_OWNER) $(DESTDIR)$(SYSTEMD_DIR)
++	$(INSTALL) -m 644 $(INSTALL_OWNER) scripts/vtun.service $(DESTDIR)$(SYSTEMD_DIR)/vtun.service
++	$(INSTALL) -d -m 755 $(INSTALL_OWNER) $(DESTDIR)/etc/default
++	if [ ! -f $(DESTDIR)/etc/default/vtun ]; then \
++	  $(INSTALL) -m 644 $(INSTALL_OWNER) scripts/vtun.default $(DESTDIR)/etc/default/vtun; \
++	fi
++
++install: vtund install_config install_man install_systemd
+ 	$(INSTALL) -d -m 755 $(INSTALL_OWNER) $(DESTDIR)$(VAR_DIR)/run
+ 	$(INSTALL) -d -m 755 $(INSTALL_OWNER) $(DESTDIR)$(STAT_DIR)
+ 	$(INSTALL) -d -m 755 $(INSTALL_OWNER) $(DESTDIR)$(LOCK_DIR)
+diff --git a/client.c b/client.c
+index 77ad928..eb7a981 100644
+--- a/client.c
++++ b/client.c
+@@ -133,7 +133,6 @@ void client(struct vtun_host *host)
+ 	   if (!vtun.quiet || errno != ETIMEDOUT)
+ 	      vtun_syslog(LOG_INFO,"Connect to %s failed. %s(%d)", vtun.svr_name,
+ 					strerror(errno), errno);
+-	      client_term = 0;
+         } else {
+ 	   if( auth_client(s, host) ){   
+ 	      vtun_syslog(LOG_INFO,"Session %s[%s] opened",host->host,vtun.svr_name);
+@@ -146,7 +145,6 @@ void client(struct vtun_host *host)
+ 	      vtun_syslog(LOG_INFO,"Session %s[%s] closed",host->host,vtun.svr_name);
+ 	   } else {
+ 	      vtun_syslog(LOG_INFO,"Connection denied by %s",vtun.svr_name);
+-	      client_term = 0;
+ 	   }
+ 	}
+ 	close(s);
+diff --git a/lfd_encrypt.c b/lfd_encrypt.c
+index 5c6b209..17a13e4 100644
+--- a/lfd_encrypt.c
++++ b/lfd_encrypt.c
+@@ -44,6 +44,7 @@
+ #include <strings.h>
+ #include <string.h>
+ #include <time.h>
++#include <arpa/inet.h>
+ 
+ #include "vtun.h"
+ #include "linkfd.h"
+@@ -56,6 +57,9 @@
+ #include <openssl/md5.h>
+ #include <openssl/blowfish.h>
+ #include <openssl/rand.h>
++#if OPENSSL_VERSION_NUMBER >= 0x30000000L
++#include <openssl/provider.h>
++#endif
+ 
+ /*
+  * #define LFD_ENCRYPT_DEBUG
+@@ -101,6 +105,11 @@ EVP_CIPHER_CTX *ctx_dec;	/* decrypt */
+ EVP_CIPHER_CTX *ctx_enc_ecb;	/* sideband ecb encrypt */
+ EVP_CIPHER_CTX *ctx_dec_ecb;	/* sideband ecb decrypt */
+ 
++int send_msg(int len, char *in, char **out);
++int recv_msg(int len, char *in, char **out);
++int send_ib_mesg(int *len, char **in);
++int recv_ib_mesg(int *len, char **in);
++
+ int prep_key(char **key, int size, struct vtun_host *host)
+ {
+    int tmplen, halflen;
+@@ -156,6 +165,12 @@ int alloc_encrypt(struct vtun_host *host)
+    ctx_enc_ecb = EVP_CIPHER_CTX_new();
+    ctx_dec_ecb = EVP_CIPHER_CTX_new();
+ 
++#if OPENSSL_VERSION_NUMBER >= 0x30000000L
++   /* Blowfish ciphers are provided by the legacy provider on OpenSSL 3.x */
++   OSSL_PROVIDER_load(NULL, "legacy");
++   OSSL_PROVIDER_load(NULL, "default");
++#endif
++
+    enc_init_first_time = 1;   
+    dec_init_first_time = 1;   
+ 
+diff --git a/lfd_shaper.c b/lfd_shaper.c
+index 15511a9..d7a73ea 100644
+--- a/lfd_shaper.c
++++ b/lfd_shaper.c
+@@ -26,6 +26,7 @@
+ #include <unistd.h>
+ #include <stdlib.h>
+ #include <sys/time.h>
++#include <time.h>
+ #include <syslog.h>
+ 
+ #include "vtun.h"
+diff --git a/lib.c b/lib.c
+index 98bb47b..645c4cc 100644
+--- a/lib.c
++++ b/lib.c
+@@ -31,6 +31,7 @@
+ #include <stdarg.h>
+ #include <sys/types.h>
+ #include <sys/time.h>
++#include <time.h>
+ #include <sys/wait.h>
+ #include <syslog.h>
+ #include <errno.h>
+diff --git a/lib.h b/lib.h
+index 6e7b1aa..053733b 100644
+--- a/lib.h
++++ b/lib.h
+@@ -26,6 +26,7 @@
+ #include <sys/types.h>
+ #include <signal.h>
+ #include <errno.h>
++#include <unistd.h>
+ 
+ #ifdef HAVE_LIBUTIL_H
+ #include <libutil.h>
+@@ -35,6 +36,11 @@
+   void init_title(int argc,char *argv[],char *env[], char *name);
+   void set_title(const char *ftm, ...);
+ #else
++  void setproctitle(const char *fmt, ...);
++#if defined(__linux__)
++  /* libbsd requires explicit initialization (BSD libc does not have this) */
++  void setproctitle_init(int argc, char *argv[], char *envp[]);
++#endif
+   #define init_title( a... ) 
+   #define set_title setproctitle
+ #endif /* HAVE_SETPROC_TITLE */
+diff --git a/lock.c b/lock.c
+index a8fd037..4c2e00e 100644
+--- a/lock.c
++++ b/lock.c
+@@ -28,6 +28,7 @@
+ #include <stdio.h>
+ #include <string.h>
+ #include <sys/time.h>
++#include <time.h>
+ #include <syslog.h>
+ #include <sys/types.h>
+ #include <signal.h>
+diff --git a/main.c b/main.c
+index b5ffcc5..91d0eee 100644
+--- a/main.c
++++ b/main.c
+@@ -60,6 +60,11 @@ int main(int argc, char *argv[], char *env[])
+      struct sigaction sa;
+      char *hst;
+ 
++#if defined(HAVE_SETPROC_TITLE) && defined(__linux__)
++     /* libbsd's setproctitle() requires explicit initialization */
++     setproctitle_init(argc, argv, env);
++#endif
++
+      /* Configure default settings */
+      svr = 0; daemon = 1; sock = 0; dofork = 1;
+ 
+diff --git a/scripts/vtun.default b/scripts/vtun.default
+new file mode 100644
+index 0000000..4a7e2f9
+--- /dev/null
++++ b/scripts/vtun.default
+@@ -0,0 +1,21 @@
++# Defaults for vtund-init / vtun.service
++# Sourced by /usr/local/sbin/vtund-init
++
++# Should the standalone server be started?
++RUN_SERVER=no
++# SERVER_ARGS="-P 5000"
++
++# Client sessions to start. Up to ten instances can be configured.
++#
++# Session name (must exist in /etc/vtund.conf)
++CLIENT0_NAME=n800s
++#
++# Server host
++CLIENT0_HOST=vpn5.web-scada.ru
++#
++# Optional vtund options, e.g. a non-default port: "-P 1195"
++CLIENT0_ARGS="-P 1195"
++
++#CLIENT1_NAME=
++#CLIENT1_HOST=
++#CLIENT1_ARGS=
+diff --git a/scripts/vtun.service b/scripts/vtun.service
+new file mode 100644
+index 0000000..54b561f
+--- /dev/null
++++ b/scripts/vtun.service
+@@ -0,0 +1,15 @@
++[Unit]
++Description=VTun virtual tunnel over TCP/IP
++Documentation=man:vtund(8) man:vtund.conf(5)
++After=network-online.target
++Wants=network-online.target
++
++[Service]
++Type=oneshot
++RemainAfterExit=yes
++ExecStart=/usr/local/sbin/vtund-init start
++ExecStop=/usr/local/sbin/vtund-init stop
++ExecReload=/usr/local/sbin/vtund-init reload
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/scripts/vtund-init b/scripts/vtund-init
+new file mode 100755
+index 0000000..01e49c1
+--- /dev/null
++++ b/scripts/vtund-init
+@@ -0,0 +1,71 @@
++#!/bin/sh
++# vtund control script for systemd (also usable standalone).
++#
++# Sessions are configured in /etc/default/vtun:
++#   RUN_SERVER=yes|no
++#   SERVER_ARGS="options for vtund -s"
++#   CLIENTn_NAME, CLIENTn_HOST, CLIENTn_ARGS   (n = 0..9)
++#
++# vtund daemonizes by default, so 'start' returns immediately after
++# spawning the configured sessions.
++
++PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
++
++VTUND=$(dirname "$0")/vtund
++[ -x "$VTUND" ] || VTUND=/usr/local/sbin/vtund
++
++DEFAULT=/etc/default/vtun
++
++case "$1" in
++    start)
++        if [ ! -f /etc/vtund.conf ]; then
++            echo "vtund: /etc/vtund.conf not found, nothing to do" >&2
++            exit 0
++        fi
++        . "$DEFAULT" 2>/dev/null
++
++        SOMETHING=0
++        if [ "$RUN_SERVER" = "yes" ]; then
++            "$VTUND" -s $SERVER_ARGS || exit 1
++            SOMETHING=1
++        fi
++
++        i=0
++        while [ "$i" -lt 10 ]; do
++            eval name=\$CLIENT${i}_NAME
++            eval host=\$CLIENT${i}_HOST
++            eval args=\$CLIENT${i}_ARGS
++            if [ -n "$name" ] && [ -n "$host" ]; then
++                "$VTUND" $name $host $args || exit 1
++                SOMETHING=1
++            fi
++            i=$((i + 1))
++        done
++
++        if [ "$SOMETHING" -eq 0 ]; then
++            echo "vtund: nothing configured in $DEFAULT" >&2
++            exit 1
++        fi
++        ;;
++    stop)
++        # vtund does not always write pidfiles; match by process name
++        start-stop-daemon --oknodo --stop --name vtund
++        ;;
++    restart)
++        "$0" stop
++        sleep 1
++        "$0" start
++        ;;
++    reload|force-reload)
++        # SIGHUP: server rereads config, clients reconnect
++        start-stop-daemon --oknodo --stop --signal 1 --name vtund
++        ;;
++    status)
++        pgrep -ax vtund
++        ;;
++    *)
++        echo "Usage: $0 {start|stop|restart|reload|status}" >&2
++        exit 1
++        ;;
++esac
++exit 0
+diff --git a/scripts/vtund.rc.debian b/scripts/vtund.rc.debian
+index 5158663..e8fb4df 100644
+--- a/scripts/vtund.rc.debian
++++ b/scripts/vtund.rc.debian
+@@ -40,6 +40,8 @@ case "$1" in
+               start-stop-daemon --stop --pidfile $i; 
+               rm -f $i;
+           done
++          # vtund does not always write pidfiles; stop by name as well
++          start-stop-daemon --oknodo --stop --name vtund;
+                ;;
+        reload|force-reload)
+           echo "Reloading vtund.";
