@@ -1,0 +1,2 @@
+ACTION=="change", SUBSYSTEM=="drm", KERNEL=="card1", ENV{HOTPLUG}=="1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="restart-jellyfin-desktop.service"
+

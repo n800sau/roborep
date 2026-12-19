@@ -1,0 +1,7 @@
+[Unit]
+Description=Restart autouser graphical session
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl restart getty@tty1
+
