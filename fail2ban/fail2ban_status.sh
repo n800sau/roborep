@@ -1,8 +1,10 @@
 sudo fail2ban-client status sshd
 sudo fail2ban-client status lighttpd-scanner
-echo banned
-sudo fail2ban-client banned
+echo jailed
+#sudo fail2ban-client banned
+echo in sshd:
 sudo fail2ban-client get sshd banip
+echo in lighttpd:
 sudo fail2ban-client get lighttpd-scanner banip
 #echo log
 #grep 'Ban' /var/log/fail2ban.log
