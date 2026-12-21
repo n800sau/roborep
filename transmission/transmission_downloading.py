@@ -15,10 +15,15 @@ Options:
 """
 
 import argparse
+import json
 import os
 import sys
+import time
+from pathlib import Path
 
 import requests
+
+STATE_FILE = Path.home() / ".cache" / "transmission_downloading_state.json"
 
 
 def rpc_url(host, port):
@@ -74,6 +79,34 @@ def main():
 
     stats = rpc(session, url, auth, session_id, {"method": "session-stats"})["arguments"]
 
+    # Estimate volume over the last hour from cumulative counters.
+    # Transmission only exposes lifetime totals, so we diff against the
+    # previous run's snapshot stored in STATE_FILE.
+    key = f"{args.host}:{args.port}"
+    now = time.time()
+    prev = {}
+    if STATE_FILE.exists():
+        try:
+            prev = json.loads(STATE_FILE.read_text()).get(key, {})
+        except (json.JSONDecodeError, OSError):
+            pass
+    hourly = None
+    cum = stats.get("cumulative-stats", {})
+    dl_total = cum.get("downloadedBytes", stats.get("downloadSize", 0))
+    ul_total = cum.get("uploadedBytes", stats.get("uploadSize", 0))
+    if prev.get("ts") and now > prev["ts"]:
+        elapsed = now - prev["ts"]
+        dl_delta = max(0, dl_total - prev.get("dl", dl_total))
+        ul_delta = max(0, ul_total - prev.get("ul", ul_total))
+        hourly = (dl_delta / elapsed * 3600, ul_delta / elapsed * 3600)
+    try:
+        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        state = json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else {}
+        state[key] = {"ts": now, "dl": dl_total, "ul": ul_total}
+        STATE_FILE.write_text(json.dumps(state))
+    except OSError:
+        pass
+
     data = rpc(session, url, auth, session_id, {
         "method": "torrent-get",
         "arguments": {"fields": ["status", "paused", "name", "percentDone", "rateDownload"]},
@@ -91,6 +124,11 @@ def main():
 
     print(f"Speed:       ↓ {stats['downloadSpeed'] / 1024 / 1024:.2f} MiB/s"
           f"  ↑ {stats['uploadSpeed'] / 1024 / 1024:.2f} MiB/s")
+    if hourly:
+        print(f"Last hour:   ↓ {hourly[0] / 1024**3:.2f} GiB"
+              f"  ↑ {hourly[1] / 1024**3:.2f} GiB (est.)")
+    else:
+        print("Last hour:   n/a (no previous snapshot; run again later)")
     print(f"Downloading: {len(downloading)}")
     print(f"Paused:      {len(paused)}")
     print(f"Queued:      {len(queued)}")
