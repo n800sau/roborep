@@ -4,9 +4,9 @@ echo banned
 sudo fail2ban-client banned
 sudo fail2ban-client get sshd banip
 sudo fail2ban-client get lighttpd-scanner banip
-echo log
+#echo log
 #grep 'Ban' /var/log/fail2ban.log
-echo all with jail
+echo ever jailed last 24h
 sudo sqlite3 -separator '|' /var/lib/fail2ban/fail2ban.sqlite3 "select case when timeofban <= cast(strftime('%s','now') as integer) and (bantime < 0 or timeofban+bantime > cast(strftime('%s','now') as integer)) then '*' else '' end,ip,jail,datetime(timeofban,'unixepoch','localtime'),case when bantime < 0 then 'permanent' else datetime(timeofban+bantime,'unixepoch','localtime') end,bantime from bips order by timeofban desc" | python3 ip_geo_table.py --prefix-col 0 1 ip jail banned_at banned_until bantime
 echo top 20
 sudo sqlite3 -separator '|' /var/lib/fail2ban/fail2ban.sqlite3 "
@@ -24,7 +24,10 @@ select case when jailed then '*' else '' end, ip, jail, c, last_ban from (
 ) order by c desc, last_ban desc, o1, o2, o3, o4 limit 20" | python3 ip_geo_table.py --prefix-col 0 1 ip jail count last_ban
 echo nft
 if sudo nft list table inet f2b-table >/dev/null 2>&1; then
-  sudo nft list table inet f2b-table
+  sudo nft list table inet f2b-table | awk '
+    /^[[:space:]]*set[[:space:]]+addr-set-/ { inf=1 }
+    inf && /^[[:space:]]*}/ { print; inf=0; next }
+    inf { print }'
 else
   echo "no restriction"
 fi
