@@ -72,6 +72,8 @@ def main():
     session = requests.Session()
     session_id = get_session_id(session, url, auth)
 
+    stats = rpc(session, url, auth, session_id, {"method": "session-stats"})["arguments"]
+
     data = rpc(session, url, auth, session_id, {
         "method": "torrent-get",
         "arguments": {"fields": ["status", "paused", "name", "percentDone", "rateDownload"]},
@@ -87,6 +89,8 @@ def main():
     stopped = [t for t in torrents if t["status"] == 0]
     seeding = [t for t in torrents if t["status"] == 6]
 
+    print(f"Speed:       ↓ {stats['downloadSpeed'] / 1024 / 1024:.2f} MiB/s"
+          f"  ↑ {stats['uploadSpeed'] / 1024 / 1024:.2f} MiB/s")
     print(f"Downloading: {len(downloading)}")
     print(f"Paused:      {len(paused)}")
     print(f"Queued:      {len(queued)}")
