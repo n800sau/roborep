@@ -11,7 +11,8 @@ Defaults come from environment variables:
     TRANSMISSION_PASS (default: empty)
 
 Options:
-    --names, -v   also list the name/progress/speed of each downloading torrent
+    --names, -v   also list the name/progress/speed of each downloading torrent,
+                  with its files as indented sub-entries
 """
 
 import argparse
@@ -68,7 +69,8 @@ def main():
     parser.add_argument("username", nargs="?", default=os.environ.get("TRANSMISSION_USER") or None)
     parser.add_argument("password", nargs="?", default=os.environ.get("TRANSMISSION_PASS") or None)
     parser.add_argument("--names", "-v", action="store_true",
-                        help="list name/progress/speed of each downloading torrent")
+                        help="list name/progress/speed of each downloading torrent "
+                             "and its wanted files")
     args = parser.parse_args()
 
     auth = (args.username, args.password) if args.username else None
@@ -109,7 +111,8 @@ def main():
 
     data = rpc(session, url, auth, session_id, {
         "method": "torrent-get",
-        "arguments": {"fields": ["status", "paused", "name", "percentDone", "rateDownload"]},
+        "arguments": {"fields": ["id", "status", "paused", "name", "percentDone",
+                                "rateDownload", "file-count"]},
     })
 
     # status: 0=stopped, 1=check pending, 2=checking, 3=download pending,
@@ -122,6 +125,36 @@ def main():
     stopped = [t for t in torrents if t["status"] == 0]
     seeding = [t for t in torrents if t["status"] == 6]
 
+    def files(items):
+        return sum(t.get("file-count", 0) for t in items)
+
+    # Only files ticked to download (wanted, priority != -1) that are
+    # still incomplete count/list.
+    download_ids = [t["id"] for t in downloading]
+    wanted_files = {}
+    if download_ids:
+        fdata = rpc(session, url, auth, session_id, {
+            "method": "torrent-get",
+            "arguments": {"ids": download_ids,
+                          "fields": ["id", "files", "wanted", "priorities"]},
+        })
+        for t in fdata["arguments"]["torrents"]:
+            # 'wanted' is a per-file 0/1 array aligned with 'files';
+            # priorities use -1 for skipped files.
+            wanted = t.get("wanted") or []
+            prios = t.get("priorities") or []
+            wanted_files[t["id"]] = [
+                f for i, f in enumerate(t.get("files", []))
+                if (i >= len(wanted) or wanted[i])
+                and (i >= len(prios) or prios[i] != -1)
+                and f.get("bytesCompleted", 0) < f.get("length", 0)
+            ]
+    dl_files = sum(
+        len(wanted_files[t["id"]]) if t["id"] in wanted_files
+        else t.get("file-count", 0)
+        for t in downloading
+    )
+
     print(f"Speed:       ↓ {stats['downloadSpeed'] / 1024 / 1024:.2f} MiB/s"
           f"  ↑ {stats['uploadSpeed'] / 1024 / 1024:.2f} MiB/s")
     if hourly:
@@ -129,16 +162,20 @@ def main():
               f"  ↑ {hourly[1] / 1024**3:.2f} GiB (est.)")
     else:
         print("Last hour:   n/a (no previous snapshot; run again later)")
-    print(f"Downloading: {len(downloading)}")
-    print(f"Paused:      {len(paused)}")
-    print(f"Queued:      {len(queued)}")
-    print(f"Stopped:     {len(stopped)}")
-    print(f"Seeding:     {len(seeding)}")
-    print(f"Total:       {len(torrents)}")
+    print(f"Downloading: {dl_files} files ({len(downloading)} torrents)")
+    print(f"Paused:      {files(paused)} files ({len(paused)} torrents)")
+    print(f"Queued:      {files(queued)} files ({len(queued)} torrents)")
+    print(f"Stopped:     {files(stopped)} files ({len(stopped)} torrents)")
+    print(f"Seeding:     {files(seeding)} files ({len(seeding)} torrents)")
+    print(f"Total:       {files(torrents)} files ({len(torrents)} torrents)")
     if args.names:
         for t in downloading:
             print(f"  - {t['name']} ({t['percentDone'] * 100:.1f}%, "
                   f"{t['rateDownload'] / 1024:.0f} KiB/s)")
+            for f in wanted_files.get(t["id"], []):
+                length = f.get("length") or 0
+                pct = f.get("bytesCompleted", 0) / length * 100 if length else 0
+                print(f"      {f['name']} ({pct:.1f}%)")
 
 
 if __name__ == "__main__":
