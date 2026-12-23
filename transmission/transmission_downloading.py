@@ -132,11 +132,12 @@ def main():
     # still incomplete count/list.
     download_ids = [t["id"] for t in downloading]
     wanted_files = {}
+    seeders = {}
     if download_ids:
         fdata = rpc(session, url, auth, session_id, {
             "method": "torrent-get",
             "arguments": {"ids": download_ids,
-                          "fields": ["id", "files", "wanted", "priorities"]},
+                          "fields": ["id", "files", "wanted", "priorities", "peers"]},
         })
         for t in fdata["arguments"]["torrents"]:
             # 'wanted' is a per-file 0/1 array aligned with 'files';
@@ -149,6 +150,11 @@ def main():
                 and (i >= len(prios) or prios[i] != -1)
                 and f.get("bytesCompleted", 0) < f.get("length", 0)
             ]
+            # A peer with progress == 1.0 has the complete torrent (seeder).
+            seeders[t["id"]] = sum(
+                1 for p in t.get("peers", [])
+                if p.get("progress", 0) >= 1.0
+            )
     dl_files = sum(
         len(wanted_files[t["id"]]) if t["id"] in wanted_files
         else t.get("file-count", 0)
@@ -163,6 +169,9 @@ def main():
     else:
         print("Last hour:   n/a (no previous snapshot; run again later)")
     print(f"Downloading: {dl_files} files ({len(downloading)} torrents)")
+    total_seeders = sum(seeders.values())
+    print(f"Seeders:     {total_seeders} "
+          f"({sum(1 for s in seeders.values() if s)} torrents)")
     print(f"Paused:      {files(paused)} files ({len(paused)} torrents)")
     print(f"Queued:      {files(queued)} files ({len(queued)} torrents)")
     print(f"Stopped:     {files(stopped)} files ({len(stopped)} torrents)")
@@ -171,7 +180,8 @@ def main():
     if args.names:
         for t in downloading:
             print(f"  - {t['name']} ({t['percentDone'] * 100:.1f}%, "
-                  f"{t['rateDownload'] / 1024:.0f} KiB/s)")
+                  f"{t['rateDownload'] / 1024:.0f} KiB/s, "
+                  f"{seeders.get(t['id'], 0)} seeders)")
             for f in wanted_files.get(t["id"], []):
                 length = f.get("length") or 0
                 pct = f.get("bytesCompleted", 0) / length * 100 if length else 0
